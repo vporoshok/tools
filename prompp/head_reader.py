@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 
+import argparse
+import pathlib
 import struct
 import sys
 import uuid
@@ -72,7 +74,8 @@ def read_record(f):
 
     return record
 
-def main(filename):
+def read(filename, print_raw):
+    m = {}
     with open(filename, "rb") as f:
         version_bytes = f.read(8)
         if not version_bytes:
@@ -86,18 +89,58 @@ def main(filename):
                 record = read_record(f)
                 if record is None:
                     break
-                print(f"Record #{index}:")
-                for k, v in record.items():
-                    print(f"  {k}: {v}")
-                print()
+                m[record["id"]] = record
+                if print_raw:
+                    print(f"Record #{index}:")
+                    for k, v in record.items():
+                        print(f"  {k}: {v}")
+                    print()
                 index += 1
             except EOFError as e:
                 print(f"EOF or corrupted data: {e}", file=sys.stderr)
                 break
 
+    return m
+
+def main(filename, print_raw, print_total, print_deleted):
+    heads = read(filename, print_raw)
+    statuses = {}
+    for record in heads.values():
+        if not print_deleted and record["deletedAt"] != "0":
+            continue
+
+        print(f"{record["id"]} {record["createdAt"]} {record["status"]} {"corrupted" if record["corrupted"] else "ok"}")
+
+        if not print_total:
+            continue
+
+        if record["status"] not in statuses:
+            statuses[record["status"]] = {"total": 0, "corrupted": 0}
+
+        statuses[record["status"]]["total"] += 1
+        if record["corrupted"]:
+            statuses[record["status"]]["corrupted"] += 1
+
+    if print_total:
+        total = ""
+        skip_prefix = True
+        for s, counters in statuses.items():
+            if not skip_prefix:
+                total += ", "
+            t = counters["total"]
+            c = f"/{counters["corrupted"]}" if counters["corrupted"] > 0 else ""
+            total += f"{s}({t}{c})"
+            skip_prefix = False
+        print(f"Total: {total}")
+
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python head_reader.py <filename>")
-        sys.exit(1)
-    main(sys.argv[1])
+    parser = argparse.ArgumentParser(
+        description="Parse and print info from Promo++ catalog of heads."
+    )
+    parser.add_argument("filename", type=pathlib.Path)
+    parser.add_argument("-r", "--raw", action="store_true")
+    parser.add_argument("-t", "--total", action="store_true")
+    parser.add_argument("-d", "--deleted", action="store_true")
+    args = parser.parse_args()
+    main(args.filename, args.raw, args.total, args.deleted)
 
